@@ -1,0 +1,5 @@
+<resources>
+    <string name="singbox_notification_channel">sing-box VPN</string>
+    <string name="singbox_notification_title">sing-box VPN</string>
+    <string name="singbox_disconnect">Disconnect</string>
+</resources>

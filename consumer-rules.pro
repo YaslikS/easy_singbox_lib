@@ -1,0 +1,2 @@
+-keep class com.yasliks.singbox.gobridge.** { *; }
+-keep class io.nekohasekai.libbox.** { *; }
