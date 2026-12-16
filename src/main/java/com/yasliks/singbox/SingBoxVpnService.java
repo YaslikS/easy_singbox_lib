@@ -38,17 +38,17 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 public final class SingBoxVpnService extends VpnService {
-    public static final String MONITOR = "com.yasliks.singbox.MONITOR";
-    public static final String PROFILE = "profile";
-    public static final String RECEIVER = "receiver";
-    public static final String CLIENT = "client";
-    public static final String PACKAGES = "packages";
-    public static final String BYPASS = "bypass";
-    public static final String STOP = "com.yasliks.singbox.STOP";
-    public static final int CONNECTED = 1;
-    public static final int STOPPED = 2;
-    public static final int FAILED = 3;
-    public static final int REQUEST_STOP = 4;
+    static final String MONITOR = "com.yasliks.singbox.MONITOR";
+    static final String PROFILE = "profile";
+    static final String RECEIVER = "receiver";
+    static final String CLIENT = "client";
+    static final String PACKAGES = "packages";
+    static final String BYPASS = "bypass";
+    private static final String STOP = "com.yasliks.singbox.STOP";
+    static final int CONNECTED = 1;
+    static final int STOPPED = 2;
+    static final int FAILED = 3;
+    static final int REQUEST_STOP = 4;
     private static final String TAG = "SingBoxVpnService";
     private static final String CHANNEL = "singbox-vpn";
     private final java.util.concurrent.ExecutorService worker = Executors.newSingleThreadExecutor();
