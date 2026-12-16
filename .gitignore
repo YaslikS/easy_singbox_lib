@@ -2,3 +2,6 @@
 /.gradle/
 /.kotlin/
 /local.properties
+
+# Local agent instructions
+AGENTS.md
