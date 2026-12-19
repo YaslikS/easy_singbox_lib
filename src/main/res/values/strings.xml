@@ -2,4 +2,9 @@
     <string name="singbox_notification_channel">sing-box VPN</string>
     <string name="singbox_notification_title">sing-box VPN</string>
     <string name="singbox_disconnect">Disconnect</string>
+    <string name="singbox_cancel">Cancel</string>
+    <string name="singbox_connecting">Connecting…</string>
+    <string name="singbox_disconnecting">Disconnecting…</string>
+    <string name="singbox_notification_speed">Speed: ↓ %1$s/s · ↑ %2$s/s</string>
+    <string name="singbox_notification_total">Total: ↓ %1$s · ↑ %2$s</string>
 </resources>

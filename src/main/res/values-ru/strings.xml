@@ -2,4 +2,9 @@
     <string name="singbox_notification_channel">VPN sing-box</string>
     <string name="singbox_notification_title">VPN sing-box</string>
     <string name="singbox_disconnect">Отключить</string>
+    <string name="singbox_cancel">Отмена</string>
+    <string name="singbox_connecting">Подключение…</string>
+    <string name="singbox_disconnecting">Отключение…</string>
+    <string name="singbox_notification_speed">Скорость: ↓ %1$s/с · ↑ %2$s/с</string>
+    <string name="singbox_notification_total">Всего: ↓ %1$s · ↑ %2$s</string>
 </resources>

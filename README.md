@@ -15,19 +15,66 @@ if (SingBox.isSupported) {
 ```
 
 Once Android grants permission, call `singBox.startVpn(profile = profile)` with
-a VLESS + REALITY TCP URI. `REQUESTED` means Android accepted the start
+a VLESS, Trojan, Shadowsocks, or Hysteria2 (`hysteria2://` or `hy2://`) share link. VLESS and Trojan
+support TCP, WebSocket, gRPC, and HTTP Upgrade. Shadowsocks accepts SIP002
+and legacy links without plugins. Raw JSON profiles, certificate verification
+opt-outs, and Hysteria2 port hopping are not supported.
+`REQUESTED` means Android accepted the start
 request. Collect `singBox.state` (`StateFlow<SingBoxState>`) to observe when
 the tunnel connects, stops, or fails. Call `singBox.stopVpn()` to disconnect.
 You can optionally pass either `allowedPackages` or `disallowedPackages`.
+Android routes all apps when both lists are empty. Packages removed after
+selection are skipped. A nonempty allowlist with no remaining packages fails
+instead of routing all apps. On Android 11 and later, hosts must make
+allowlisted packages visible to the app through Android package visibility.
+Customize the TUN MTU with `SingBoxTunOptions`. The SDK uses the native TUN
+stack of sing-box 1.15.
+Set `ipMode` to choose IPv4-only, IPv6-only, or dual-stack TUN. The SDK
+enforces a minimum MTU of 1280 bytes when IPv6 is enabled. In dual-stack
+mode, the IP preference sets the DNS default unless a remote DNS strategy
+has been explicitly configured.
+
+`SingBoxDnsOptions` accepts UDP, TCP, HTTPS, and `local` DNS endpoints. The
+remote resolver's network requests go through the proxy unless `local` is
+selected explicitly. The direct resolver bootstraps hostnames of the proxy
+and remote resolver. A hostname in the direct resolver itself is bootstrapped
+using Android DNS on the underlying network.
+Set `fakeIp` to enable synthetic answers for the address families routed
+through TUN.
+
+`SingBoxRoutingOptions` accepts ordered domain, domain suffix, IP prefix,
+and HTTPS rule-set rules with direct, proxy, or reject actions. The first
+matching rule wins and unmatched traffic goes through the proxy. The SDK
+downloads `.srs` and `.json` rule sets through the proxy and keeps a local
+cache. `resolveDestination` can resolve destinations before matching rules
+using the real remote DNS transport, even when FakeIP is enabled.
+
+`singBox.traffic` exposes session totals in bytes and current transfer rates in
+bytes per second. It emits `null` until statistics are available and resets when
+the VPN stops. The statistics subscription does not control the VPN lifecycle.
+
+`singBox.logs` exposes the last 200 in-memory diagnostics for the most recent
+connection attempt, including VPN lifecycle messages and core warnings and
+errors. Logs remain available after disconnection and are replaced at the
+next start.
 
 The host owns the permission UI and starts the VPN from a context where Android
 allows starting a foreground service. The SDK owns the service, native core,
 Android TUN, and service notification. `CONNECTED` means the tunnel is up;
 remote server reachability depends on the traffic subsequently sent through it.
+The host can pass `notificationTitle` to display the active server name. On
+Android 13 or later, the host requests notification permission. On Android 16
+or later, the SDK requests a promoted ongoing notification for Live Updates;
+the system decides whether to promote it.
+
+The `SingBox` facade exposes the SDK API. Connection options and telemetry
+models live in `com.yasliks.singbox.model`. The `internal` packages separate
+profile and configuration assembly, the Android platform bridges, the VPN
+service and IPC, native telemetry, and notification rendering.
 
 ## Build and consume the SDK
 
-The `singbox` directory is a standalone Gradle project. Use JDK 17 or newer,
+The `easy_singbox_lib` repository is a standalone Gradle project. Use JDK 17 or newer,
 Android SDK 37 (set `ANDROID_HOME` or `sdk.dir` in `local.properties`), and
 fetch `libs/libbox.aar` via Git LFS before building.
 
@@ -44,8 +91,8 @@ implementation("com.yasliks:easy-singbox:0.1.0")
 
 Use `./gradlew publishReleasePublicationToMavenLocal` to publish to Maven Local
 instead. Publication coordinates accept `-Pgroup=...` and `-Pversion=...`.
-For source integration, include `:singbox` as an Android library module and
-depend on `project(":singbox")`; the host build must resolve AGP 9.3.1.
+For source integration, include `:easy_singbox_lib` as an Android library module
+and depend on `project(":easy_singbox_lib")`; the host build must resolve AGP 9.3.1.
 The SDK provides the relocated Java bridge, ARM64 native core, manifest, and
 R8 consumer rules in both forms.
 
