@@ -65,6 +65,22 @@ internal object SingBoxDnsConfig {
         strategy = options.directStrategy,
     )
 
+    fun forLatency(options: SingBoxDnsOptions): JSONObject = JSONObject()
+        .put("final", DIRECT)
+        .put("strategy", options.directStrategy.configValue)
+        .put("servers", JSONArray()
+            .put(options.directEndpoint.toConfig(
+                tag = DIRECT,
+                resolver = resolver(
+                    tag = BOOTSTRAP,
+                    strategy = options.directStrategy,
+                ),
+            )).apply {
+                if (options.directEndpoint.needsResolver) {
+                    put(JSONObject().put("type", "local").put("tag", BOOTSTRAP))
+                }
+            })
+
     private fun resolver(
         tag: String,
         strategy: SingBoxDnsStrategy,

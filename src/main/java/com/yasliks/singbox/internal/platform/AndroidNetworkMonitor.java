@@ -74,6 +74,11 @@ public final class AndroidNetworkMonitor {
         return current == null ? null : current.underlay;
     }
 
+    public Network currentPhysicalNetwork() {
+        AndroidLink link = bestLink(null, null);
+        return link == null ? null : link.network();
+    }
+
     public NetworkInterfaceIterator interfaces() {
         var interfaces = new LinkedHashMap<String, io.nekohasekai.libbox.NetworkInterface>();
         for (Network network : networks()) {

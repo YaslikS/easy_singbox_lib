@@ -24,14 +24,16 @@ public final class VpnNotification {
     private final NotificationManager manager;
     private final PendingIntent open;
     private final PendingIntent stop;
-    private final String title;
+    private final String initialTitle;
+    private String title;
     private final Icon appIcon;
     private SingBoxTraffic lastTraffic;
 
     public VpnNotification(Context context, String title, Intent stopIntent) {
         this.context = context;
-        this.title = title == null || title.trim().isEmpty()
+        this.initialTitle = title == null || title.trim().isEmpty()
             ? context.getString(R.string.singbox_notification_title) : title;
+        this.title = initialTitle;
         manager = context.getSystemService(NotificationManager.class);
         int icon = context.getApplicationInfo().icon;
         appIcon = icon == 0 ? null : Icon.createWithResource(context, icon);
@@ -64,6 +66,13 @@ public final class VpnNotification {
         if (Objects.equals(lastTraffic, traffic)) return;
         lastTraffic = traffic;
         manager.notify(ID, connectedNotification(traffic));
+    }
+
+    public void updateTitle(String selectedTitle) {
+        String updated = selectedTitle == null || selectedTitle.trim().isEmpty() ? initialTitle : selectedTitle;
+        if (title.equals(updated)) return;
+        title = updated;
+        manager.notify(ID, connectedNotification(lastTraffic));
     }
 
     public void stopping() {

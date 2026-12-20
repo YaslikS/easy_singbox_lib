@@ -1,0 +1,12 @@
+diff --git a/include/registry.go b/include/registry.go
+index 56769c0..0926236 100644
+--- a/include/registry.go
++++ b/include/registry.go
+@@ -89,6 +89,7 @@ func OutboundRegistry() *outbound.Registry {
+ 
+ 	group.RegisterSelector(registry)
+ 	group.RegisterURLTest(registry)
++	group.RegisterEasyVPNBalancer(registry)
+ 
+ 	socks.RegisterOutbound(registry)
+ 	http.RegisterOutbound(registry)

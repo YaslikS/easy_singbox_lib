@@ -4,6 +4,7 @@ package com.yasliks.singbox.model
 data class SingBoxTunOptions @JvmOverloads constructor(
     val mtu: Int = DEFAULT_MTU,
     val ipMode: SingBoxTunnelIpMode = SingBoxTunnelIpMode.IPV4_ONLY,
+    val strictRoute: Boolean = false,
 ) {
     init {
         require(mtu in MIN_MTU..MAX_MTU) { "TUN MTU must be between $MIN_MTU and $MAX_MTU bytes" }

@@ -3,6 +3,8 @@ package com.yasliks.singbox.internal.service;
 import static com.yasliks.singbox.internal.service.VpnServiceContract.*;
 
 import android.net.ConnectivityManager;
+import android.net.IpPrefix;
+import android.net.InetAddresses;
 import android.net.VpnService;
 import android.content.Intent;
 import android.os.ParcelFileDescriptor;
@@ -16,17 +18,12 @@ import android.os.ResultReceiver;
 import android.util.Log;
 import com.yasliks.singbox.R;
 import com.yasliks.singbox.gobridge.Seq;
-import com.yasliks.singbox.internal.config.SingBoxConfig;
 import com.yasliks.singbox.internal.notification.VpnNotification;
 import com.yasliks.singbox.internal.platform.AndroidLocalDns;
 import com.yasliks.singbox.internal.platform.AndroidNetworkMonitor;
 import com.yasliks.singbox.internal.platform.TunAppRouting;
 import com.yasliks.singbox.internal.telemetry.CoreMonitor;
-import com.yasliks.singbox.model.SingBoxDnsOptions;
-import com.yasliks.singbox.model.SingBoxDnsStrategy;
 import com.yasliks.singbox.model.SingBoxTraffic;
-import com.yasliks.singbox.model.SingBoxTunOptions;
-import com.yasliks.singbox.model.SingBoxTunnelIpMode;
 import io.nekohasekai.libbox.CommandServer;
 import io.nekohasekai.libbox.CommandServerHandler;
 import io.nekohasekai.libbox.ConnectionOwner;
@@ -37,12 +34,14 @@ import io.nekohasekai.libbox.PlatformInterface;
 import io.nekohasekai.libbox.RoutePrefixIterator;
 import io.nekohasekai.libbox.SetupOptions;
 import io.nekohasekai.libbox.TunOptions;
+import java.io.File;
 import java.lang.reflect.Proxy;
 import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.Objects;
 import java.util.concurrent.Executors;
-import org.json.JSONObject;
 
 public final class SingBoxVpnService extends VpnService {
     private static final String TAG = "SingBoxVpnService";
@@ -53,6 +52,7 @@ public final class SingBoxVpnService extends VpnService {
     private ParcelFileDescriptor tunnel;
     private ResultReceiver receiver;
     private VpnNotification notification;
+    private int selectedProfile = -1;
     private boolean started;
     private boolean failed;
     private volatile boolean closing;
@@ -121,14 +121,14 @@ public final class SingBoxVpnService extends VpnService {
             options.setLogMaxLines(200);
             Libbox.setup(options);
             stage = "validating the configuration";
-            var dns = new SingBoxDnsOptions(intent.getStringExtra(REMOTE_DNS), intent.getStringExtra(DIRECT_DNS),
-                SingBoxDnsStrategy.valueOf(intent.getStringExtra(REMOTE_DNS_STRATEGY)),
-                SingBoxDnsStrategy.valueOf(intent.getStringExtra(DIRECT_DNS_STRATEGY)),
-                intent.getBooleanExtra(FAKE_IP, false));
-            var tun = new SingBoxTunOptions(intent.getIntExtra(TUN_MTU, SingBoxTunOptions.DEFAULT_MTU),
-                SingBoxTunnelIpMode.valueOf(intent.getStringExtra(TUN_IP_MODE)));
-            String config = SingBoxConfig.forVpn(new JSONObject(intent.getStringExtra(OUTBOUND_CONFIG)), tun, dns,
-                new JSONObject(intent.getStringExtra(ROUTE_CONFIG)));
+            String config;
+            File configFile = new File(getCacheDir(), Objects.requireNonNull(intent.getStringExtra(CONFIG)));
+            try {
+                config = new String(Files.readAllBytes(configFile.toPath()), StandardCharsets.UTF_8);
+            } finally {
+                configFile.delete();
+            }
+            boolean proxyOnly = intent.getBooleanExtra(PROXY_ONLY, false);
             Libbox.checkConfig(config);
             if (closing) return;
             networkMonitor = new AndroidNetworkMonitor(getSystemService(ConnectivityManager.class), main);
@@ -139,7 +139,10 @@ public final class SingBoxVpnService extends VpnService {
                 new Class<?>[] {CommandServerHandler.class}, (proxy, method, args) -> null);
             var platform = (PlatformInterface) Proxy.newProxyInstance(getClassLoader(),
                 new Class<?>[] {PlatformInterface.class}, (proxy, method, args) -> switch (method.getName()) {
-                    case "openTun" -> openTun((TunOptions) args[0], packages, bypass);
+                    case "openTun" -> {
+                        if (proxyOnly) throw new IllegalStateException("TUN is disabled in proxy-only mode");
+                        yield openTun((TunOptions) args[0], packages, bypass);
+                    }
                     case "autoDetectInterfaceControl" -> {
                         if (!protect((int) args[0])) throw new IllegalStateException("Could not protect outbound socket");
                         yield null;
@@ -152,7 +155,7 @@ public final class SingBoxVpnService extends VpnService {
                         networkMonitor.stop();
                         yield null;
                     }
-                    case "usePlatformAutoDetectInterfaceControl" -> true;
+                    case "usePlatformAutoDetectInterfaceControl" -> !proxyOnly;
                     case "localDNSTransport" -> localDns;
                     case "findConnectionOwner" -> findOwner(
                         (int) args[0], (String) args[1], (int) args[2], (String) args[3], (int) args[4]);
@@ -160,18 +163,18 @@ public final class SingBoxVpnService extends VpnService {
                     default -> method.getReturnType() == boolean.class ? false : null;
                 });
             core = Libbox.newCommandServer(handler, platform);
-            stage = "opening the Android tunnel";
+            stage = "starting the configured inbounds";
             core.start();
             if (closing) return;
             core.startOrReloadService(config, new OverrideOptions());
             if (closing) return;
-            if (tunnel == null) throw new IllegalStateException("Core did not request Android TUN");
-            publishLog(4, "Android VPN tunnel established");
+            if (!proxyOnly && tunnel == null) throw new IllegalStateException("Core did not request Android TUN");
+            publishLog(4, proxyOnly ? "Proxy service started" : "Android VPN tunnel established");
             main.post(() -> {
                 if (!closing) notification.connected();
             });
             if (receiver != null) receiver.send(CONNECTED, null);
-            startCoreMonitor();
+            startCoreMonitor(intent);
         } catch (Exception failure) {
             if (closing) return;
             failed = true;
@@ -182,10 +185,13 @@ public final class SingBoxVpnService extends VpnService {
         }
     }
 
-    private void startCoreMonitor() {
+    private void startCoreMonitor(Intent intent) {
         if (receiver == null) return;
         try {
-            coreMonitor = new CoreMonitor(this::publishTraffic, data -> receiver.send(LOGS, data));
+            boolean trackSelection = intent.getBooleanExtra(TRACK_SELECTION, false);
+            var titles = intent.getStringArrayListExtra(FALLBACK_TITLES);
+            coreMonitor = new CoreMonitor(this::publishTraffic, data -> receiver.send(LOGS, data),
+                trackSelection ? index -> main.post(() -> publishSelection(index, titles)) : null);
             coreMonitor.start();
         } catch (Exception failure) {
             if (coreMonitor != null) coreMonitor.close();
@@ -193,6 +199,16 @@ public final class SingBoxVpnService extends VpnService {
             publishTraffic(null);
             publishLog(3, "Could not subscribe to core logs and traffic statistics");
         }
+    }
+
+    private void publishSelection(int index, ArrayList<String> titles) {
+        if (closing || index < 0 || index == selectedProfile) return;
+        selectedProfile = index;
+        notification.updateTitle(index > 0 && titles != null && index <= titles.size()
+            ? titles.get(index - 1) : null);
+        var data = new Bundle();
+        data.putInt(PROFILE_INDEX, index);
+        receiver.send(PROFILE_SELECTED, data);
     }
 
     private void publishLog(int level, String message) {
@@ -219,22 +235,53 @@ public final class SingBoxVpnService extends VpnService {
         Builder builder = new Builder().setSession(getString(R.string.singbox_notification_title))
             .setMtu(options.getMTU());
         TunAppRouting.apply(builder, getPackageManager(), packages, bypass);
-        addTunFamily(builder, options.getInet4Address(), "0.0.0.0");
-        addTunFamily(builder, options.getInet6Address(), "::");
-        var dnsServers = options.getDNSServerAddress();
-        if (!dnsServers.hasNext()) throw new IllegalStateException("The core did not provide a TUN DNS server");
-        while (dnsServers.hasNext()) builder.addDnsServer(dnsServers.next());
+        boolean ipv4 = addTunAddresses(builder, options.getInet4Address());
+        boolean ipv6 = addTunAddresses(builder, options.getInet6Address());
+        if (options.getAutoRoute()) {
+            if (options.getStrictRoute()) {
+                if (ipv4) builder.addRoute("0.0.0.0", 0);
+                if (ipv6) builder.addRoute("::", 0);
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                addTunRoutes(builder, options.getInet4RouteAddress(), ipv4 ? "0.0.0.0" : null);
+                addTunRoutes(builder, options.getInet6RouteAddress(), ipv6 ? "::" : null);
+                excludeTunRoutes(builder, options.getInet4RouteExcludeAddress());
+                excludeTunRoutes(builder, options.getInet6RouteExcludeAddress());
+            } else {
+                addTunRoutes(builder, options.getInet4RouteRange(), null);
+                addTunRoutes(builder, options.getInet6RouteRange(), null);
+            }
+            if (!"disabled".equals(options.getDNSMode().getValue())) {
+                var dnsServers = options.getDNSServerAddress();
+                while (dnsServers.hasNext()) builder.addDnsServer(dnsServers.next());
+            }
+        }
         tunnel = Objects.requireNonNull(builder.establish(), "VPN permission was not granted");
         return tunnel.getFd();
     }
 
-    private static void addTunFamily(Builder builder, RoutePrefixIterator addresses, String defaultRoute) {
-        if (!addresses.hasNext()) return;
+    private static boolean addTunAddresses(Builder builder, RoutePrefixIterator addresses) {
+        if (!addresses.hasNext()) return false;
         do {
             var address = addresses.next();
             builder.addAddress(address.address(), address.prefix());
         } while (addresses.hasNext());
-        builder.addRoute(defaultRoute, 0);
+        return true;
+    }
+
+    private static void addTunRoutes(Builder builder, RoutePrefixIterator routes, String defaultRoute) {
+        if (!routes.hasNext() && defaultRoute != null) builder.addRoute(defaultRoute, 0);
+        while (routes.hasNext()) {
+            var route = routes.next();
+            builder.addRoute(route.address(), route.prefix());
+        }
+    }
+
+    @android.annotation.TargetApi(Build.VERSION_CODES.TIRAMISU)
+    private static void excludeTunRoutes(Builder builder, RoutePrefixIterator routes) {
+        while (routes.hasNext()) {
+            var route = routes.next();
+            builder.excludeRoute(new IpPrefix(InetAddresses.parseNumericAddress(route.address()), route.prefix()));
+        }
     }
 
     private ConnectionOwner findOwner(int protocol, String source, int sourcePort, String destination, int destinationPort) {

@@ -3,6 +3,7 @@ package com.yasliks.singbox.internal.config
 import android.net.Uri
 import android.util.Base64
 import com.yasliks.singbox.model.SingBoxDnsOptions
+import com.yasliks.singbox.model.SingBoxOutboundOptions
 import java.util.Locale
 import java.util.UUID
 import org.json.JSONArray
@@ -13,6 +14,7 @@ internal object SingBoxProfileParser {
     fun outbound(
         profile: String,
         dns: SingBoxDnsOptions,
+        options: SingBoxOutboundOptions = SingBoxOutboundOptions(),
     ): JSONObject {
         val uri = Uri.parse(profile.trim())
         require(uri.isHierarchical)
@@ -20,7 +22,7 @@ internal object SingBoxProfileParser {
         if (scheme == "ss") return shadowsocks(
             uri = uri,
             dns = dns,
-        )
+        ).applyOptions(options = options)
 
         val credentials = requireNotNull(uri.userInfo?.takeIf { it.isNotBlank() })
         val host = uri.serverHost()
@@ -58,7 +60,43 @@ internal object SingBoxProfileParser {
             }
             else -> throw IllegalArgumentException("Unsupported VPN profile")
         }
-        return outbound
+        return outbound.applyOptions(
+            options = options,
+            explicitFingerprint = uri.option(name = "fp") != null,
+        )
+    }
+
+    private fun JSONObject.applyOptions(
+        options: SingBoxOutboundOptions,
+        explicitFingerprint: Boolean = false,
+    ): JSONObject = apply {
+        if (options.multiplex && optString("type") in setOf("vless", "trojan", "shadowsocks") &&
+            optString("flow").isEmpty()
+        ) {
+            put("multiplex", JSONObject()
+                .put("enabled", true)
+                .put("protocol", options.muxProtocol)
+                .put("max_connections", options.maxConnections.takeIf { it > 0 })
+                .put("min_streams", options.minStreams.takeIf { it > 0 })
+                .put("max_streams", options.maxStreams.takeIf { it > 0 }))
+        }
+        optJSONObject("tls")?.let { tls ->
+            if (options.tlsFragmentation && !tls.has("reality") && optString("type") != "hysteria2") {
+                tls.put("fragment", true)
+            }
+            if (!tls.has("reality") && optString("type") != "hysteria2") {
+                if (!tls.has("min_version") && !tls.has("max_version")) {
+                    tls.put("min_version", options.minTlsVersion.takeIf { it.isNotEmpty() })
+                    tls.put("max_version", options.maxTlsVersion.takeIf { it.isNotEmpty() })
+                }
+                if (!tls.has("cipher_suites") && options.cipherSuites.isNotEmpty()) {
+                    tls.put("cipher_suites", JSONArray(options.cipherSuites))
+                }
+                if (!explicitFingerprint && (tls.has("min_version") || tls.has("max_version") || tls.has("cipher_suites"))) {
+                    tls.remove("utls")
+                }
+            }
+        }
     }
 
     private fun shadowsocks(
@@ -134,6 +172,11 @@ internal object SingBoxProfileParser {
         .put("enabled", true)
         .put("server_name", option(name = "sni") ?: host)
         .put("alpn", option(name = "alpn")?.split(',')?.map { it.trim() }?.let { JSONArray(it) })
+        .put("min_version", option(name = "min_version")?.also { require(it in TLS_VERSIONS) })
+        .put("max_version", option(name = "max_version")?.also { require(it in TLS_VERSIONS) })
+        .put("cipher_suites", option(name = "cipher_suites")?.split(',')?.map { it.trim() }?.let { JSONArray(it) })
+
+    private val TLS_VERSIONS = setOf("1.2", "1.3")
 
     private fun Uri.transport(): JSONObject? {
         val type = (option(name = "type") ?: option(name = "transport"))?.lowercase(locale = Locale.ROOT)

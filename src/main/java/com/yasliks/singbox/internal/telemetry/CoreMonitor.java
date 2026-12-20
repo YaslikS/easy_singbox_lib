@@ -5,6 +5,8 @@ import static com.yasliks.singbox.internal.service.VpnServiceContract.LOG_MESSAG
 
 import android.os.Bundle;
 import android.util.Log;
+import com.yasliks.singbox.internal.config.SingBoxOutboundGroup;
+import com.yasliks.singbox.internal.config.SingBoxRouteConfig;
 import com.yasliks.singbox.model.SingBoxTraffic;
 import io.nekohasekai.libbox.CommandClient;
 import io.nekohasekai.libbox.CommandClientHandler;
@@ -21,6 +23,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.IntConsumer;
 import java.util.regex.Pattern;
 
 /** Owns core telemetry subscriptions for one VPN session. */
@@ -32,15 +35,18 @@ public final class CoreMonitor implements CommandClientHandler, AutoCloseable {
     private static final Pattern TERMINAL_ESCAPE = Pattern.compile("\u001B\\[[0-?]*[ -/]*[@-~]");
     private final Consumer<SingBoxTraffic> onTraffic;
     private final Consumer<Bundle> onLogs;
+    private final IntConsumer onProfileSelected;
     private final CommandClient client;
     private volatile boolean closed;
 
-    public CoreMonitor(Consumer<SingBoxTraffic> onTraffic, Consumer<Bundle> onLogs) {
+    public CoreMonitor(Consumer<SingBoxTraffic> onTraffic, Consumer<Bundle> onLogs, IntConsumer onProfileSelected) {
         this.onTraffic = onTraffic;
         this.onLogs = onLogs;
+        this.onProfileSelected = onProfileSelected;
         CommandClientOptions options = new CommandClientOptions();
         options.addCommand(Libbox.CommandStatus);
         options.addCommand(Libbox.CommandLog);
+        if (onProfileSelected != null) options.addCommand(Libbox.CommandGroup);
         // The core reports byte deltas over this interval.
         options.setStatusInterval(TimeUnit.SECONDS.toNanos(1));
         client = Libbox.newCommandClient(this, options);
@@ -113,6 +119,22 @@ public final class CoreMonitor implements CommandClientHandler, AutoCloseable {
     @Override public void setDefaultLogLevel(int level) {}
     @Override public void updateClashMode(String mode) {}
     @Override public void writeConnectionEvents(ConnectionEvents events) {}
-    @Override public void writeGroups(OutboundGroupIterator groups) {}
+    @Override
+    public void writeGroups(OutboundGroupIterator groups) {
+        if (onProfileSelected == null) return;
+        while (!closed && groups.hasNext()) {
+            var group = groups.next();
+            if (!SingBoxRouteConfig.PROXY.equals(group.getTag()) || !"urltest".equals(group.getType())) continue;
+            String selected = group.getSelected();
+            String prefix = SingBoxOutboundGroup.PROFILE_TAG_PREFIX;
+            if (selected == null || !selected.startsWith(prefix)) return;
+            try {
+                onProfileSelected.accept(Integer.parseInt(selected.substring(prefix.length())));
+            } catch (NumberFormatException ignored) {
+                // The selected tag does not identify a subscription profile.
+            }
+            return;
+        }
+    }
     @Override public void writeOutbounds(OutboundGroupItemIterator outbounds) {}
 }

@@ -72,6 +72,32 @@ models live in `com.yasliks.singbox.model`. The `internal` packages separate
 profile and configuration assembly, the Android platform bridges, the VPN
 service and IPC, native telemetry, and notification rendering.
 
+`measureLatency()` and `measureLatencyBatch()` measure HTTPS through the
+specified profiles without establishing or changing the VPN. The batch API
+reports one result per input and accepts up to `MAX_LATENCY_BATCH_SIZE`
+profiles. Probes run in `:singbox_probe` with sockets bound to Android's
+physical network. Hosts that also embed another native core must not
+initialize it in either `:singbox` or `:singbox_probe`.
+
+Pass `SingBoxProxyOptions` to `startVpn()` to enable mixed HTTP/SOCKS5
+listeners. The local listener binds to `127.0.0.1`; the IPv4 LAN listener
+requires credentials. With `proxyOnly = true`, the SDK starts the proxy
+without opening TUN or requesting VPN consent. On Android 17, hosts
+targeting API 37 must request local network access for LAN clients.
+
+`SingBoxOutboundOptions` enables h2mux for compatible profiles and native
+TLS fragmentation for TLS over TCP, excluding REALITY. TLS links also accept
+`min_version`, `max_version` (`1.2` or `1.3`), and `cipher_suites`.
+`SingBoxTunOptions.strictRoute` uses default routes for enabled address
+families without route exclusions; Android app selection still applies.
+
+You can paste a native sing-box JSON document into the server configuration
+field. VPN mode requires exactly one TUN inbound. Proxy-only mode requires
+an HTTP, SOCKS or mixed inbound and disallows TUN. The document controls
+its own listeners, DNS and routing; Android app selection still comes
+from the host. Native JSON profiles are not included in share-link probes
+or subscription auto-selection.
+
 ## Build and consume the SDK
 
 The `easy_singbox_lib` repository is a standalone Gradle project. Use JDK 17 or newer,
@@ -101,6 +127,24 @@ R8 consumer rules in both forms.
 `libs/libbox.aar` is built from [sing-box v1.15.0-beta.1](https://github.com/SagerNet/sing-box/tree/v1.15.0-beta.1) for `arm64-v8a`.
 
 To reproduce the AAR, check out sing-box `v1.15.0-beta.1` and [SagerNet gomobile v0.1.13](https://github.com/SagerNet/gomobile/tree/v0.1.13) in sibling `sing-box` and `gomobile` directories. Apply `gomobile-v0.1.13.patch` to the gomobile checkout. It separates the Java/JNI bridge and AAR manifest namespace from Hiddify.
+
+Copy `native/balancer.go` into `sing-box/protocol/group/easyvpn_balancer.go`
+and apply `native/sing-box-v1.15.0-beta.1.patch` to the sing-box checkout to
+register the SDK's subscription balancer. Pass a `SingBoxBalancerStrategy`
+with alternative profiles when starting a session. Round-robin rotates new
+connections, consistent hashing uses the destination host, and sticky sessions
+use the client identity and destination host. HTTPS health checks prioritize
+reachable members. Existing connections are not redistributed.
+
+For automatic selection with failover, `activeProfileIndex` reports the
+selected TCP profile. Index zero is the primary profile; subsequent indices
+refer to the original alternative list. Pass `fallbackNotificationTitles`
+in the same order to update the ongoing notification when the selection changes.
+
+`SingBoxProbeOptions` configures the HTTPS URL for latency probes and the URL
+and interval for automatic subscription checks during a session. Pass the
+same `SingBoxOutboundOptions` to session start and latency probes when
+using custom multiplexing or TLS settings.
 
 Use Go 1.26.11, OpenJDK 17, and Android SDK with NDK r28. Set `JAVA_HOME` and `ANDROID_HOME` and put `$JAVA_HOME/bin` on `PATH`. Use an isolated `GOPATH`, with `GOBIN="$GOPATH/bin"` and `$GOBIN` first on `PATH`. Then run from the parent directory:
 

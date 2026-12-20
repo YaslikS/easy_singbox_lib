@@ -15,27 +15,46 @@ import android.os.Message
 import android.os.Messenger
 import android.os.ResultReceiver
 import android.os.Process
+import com.yasliks.singbox.internal.config.SingBoxConfig
+import com.yasliks.singbox.internal.config.SingBoxOutboundGroup
 import com.yasliks.singbox.internal.config.SingBoxProfileParser
+import com.yasliks.singbox.internal.config.SingBoxProxyInbounds
+import com.yasliks.singbox.internal.config.SingBoxRawConfig
 import com.yasliks.singbox.internal.config.SingBoxRouteConfig
+import com.yasliks.singbox.internal.latency.LatencyClient
+import com.yasliks.singbox.internal.latency.LatencyContract
 import com.yasliks.singbox.internal.service.SingBoxVpnService
 import com.yasliks.singbox.internal.service.VpnServiceContract
 import com.yasliks.singbox.model.SingBoxDnsOptions
+import com.yasliks.singbox.model.SingBoxBalancerStrategy
+import com.yasliks.singbox.model.SingBoxOutboundOptions
+import com.yasliks.singbox.model.SingBoxProxyOptions
+import com.yasliks.singbox.model.SingBoxProbeOptions
 import com.yasliks.singbox.model.SingBoxLogEntry
+import com.yasliks.singbox.model.SingBoxLatencyResult
 import com.yasliks.singbox.model.SingBoxRoutingOptions
 import com.yasliks.singbox.model.SingBoxTraffic
 import com.yasliks.singbox.model.SingBoxTunOptions
+import java.io.File
+import java.io.IOException
+import java.util.Locale
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
 /** Controls one sing-box VPN session from the application's main process. */
 class SingBox private constructor(private val context: Context) {
+    private val latency = LatencyClient(context = context)
     private val mutableState = MutableStateFlow(SingBoxState.DISCONNECTED)
     val state: StateFlow<SingBoxState> = mutableState.asStateFlow()
     private val mutableTraffic = MutableStateFlow<SingBoxTraffic?>(null)
 
     /** Null until the connected core reports statistics, or when they are unavailable. */
     val traffic: StateFlow<SingBoxTraffic?> = mutableTraffic.asStateFlow()
+    private val mutableActiveProfileIndex = MutableStateFlow<Int?>(null)
+
+    /** Selected URL-test member: zero is the primary profile; alternatives start at one. */
+    val activeProfileIndex: StateFlow<Int?> = mutableActiveProfileIndex.asStateFlow()
     private val mutableLogs = MutableStateFlow<List<SingBoxLogEntry>>(emptyList())
 
     /** Recent diagnostics from the last connection attempt, retained until the next start. */
@@ -46,6 +65,53 @@ class SingBox private constructor(private val context: Context) {
 
     /** Returns the intent the host must launch for consent, or null if already granted. */
     fun prepareVpnPermission(): Intent? = VpnService.prepare(context)
+
+    /** Measures HTTPS through a profile without starting or changing the VPN. */
+    suspend fun measureLatency(
+        profile: String,
+        dnsOptions: SingBoxDnsOptions = SingBoxDnsOptions(),
+    ): SingBoxLatencyResult {
+        var result: SingBoxLatencyResult = SingBoxLatencyResult.Failed
+        measureLatencyBatch(profiles = listOf(profile), dnsOptions = dnsOptions) { _, measured ->
+            result = measured
+        }
+        return result
+    }
+
+    /** Reports one result per input profile. The callback index is zero-based. */
+    suspend fun measureLatencyBatch(
+        profiles: List<String>,
+        dnsOptions: SingBoxDnsOptions = SingBoxDnsOptions(),
+        onResult: suspend (Int, SingBoxLatencyResult) -> Unit,
+    ) = measureLatencyBatch(
+        profiles = profiles,
+        dnsOptions = dnsOptions,
+        probeOptions = SingBoxProbeOptions(),
+        outboundOptions = SingBoxOutboundOptions(),
+        onResult = onResult,
+    )
+
+    suspend fun measureLatencyBatch(
+        profiles: List<String>,
+        dnsOptions: SingBoxDnsOptions,
+        probeOptions: SingBoxProbeOptions,
+        outboundOptions: SingBoxOutboundOptions,
+        onResult: suspend (Int, SingBoxLatencyResult) -> Unit,
+    ) {
+        require(profiles.size <= MAX_LATENCY_BATCH_SIZE)
+        if (profiles.isEmpty()) return
+        if (isSupported) {
+            latency.measure(
+                profiles = profiles,
+                dns = dnsOptions,
+                probe = probeOptions,
+                outboundOptions = outboundOptions,
+                onResult = onResult,
+            )
+        } else {
+            profiles.indices.forEach { index -> onResult(index, SingBoxLatencyResult.Failed) }
+        }
+    }
 
     /**
      * Requests a VPN connection for a supported share link.
@@ -113,7 +179,6 @@ class SingBox private constructor(private val context: Context) {
     )
 
     /** Starts a VPN session with ordered traffic rules. */
-    @Synchronized
     fun startVpn(
         profile: String,
         allowedPackages: Collection<String>,
@@ -122,46 +187,106 @@ class SingBox private constructor(private val context: Context) {
         tunOptions: SingBoxTunOptions,
         dnsOptions: SingBoxDnsOptions,
         routingOptions: SingBoxRoutingOptions,
+    ): SingBoxStartResult = startVpn(
+        profile = profile,
+        fallbackProfiles = emptyList(),
+        allowedPackages = allowedPackages,
+        disallowedPackages = disallowedPackages,
+        notificationTitle = notificationTitle,
+        tunOptions = tunOptions,
+        dnsOptions = dnsOptions,
+        routingOptions = routingOptions,
+    )
+
+    /** Keeps alternative profiles available for native URL testing during the session. */
+    @Synchronized
+    fun startVpn(
+        profile: String,
+        fallbackProfiles: List<String>,
+        allowedPackages: Collection<String>,
+        disallowedPackages: Collection<String>,
+        notificationTitle: String?,
+        tunOptions: SingBoxTunOptions,
+        dnsOptions: SingBoxDnsOptions,
+        routingOptions: SingBoxRoutingOptions,
+        proxyOptions: SingBoxProxyOptions = SingBoxProxyOptions(),
+        outboundOptions: SingBoxOutboundOptions = SingBoxOutboundOptions(),
+        balancerStrategy: SingBoxBalancerStrategy? = null,
+        probeOptions: SingBoxProbeOptions = SingBoxProbeOptions(),
+        logLevel: String = "warn",
+        fallbackNotificationTitles: List<String> = emptyList(),
     ): SingBoxStartResult {
         if (session != null) return SingBoxStartResult.BUSY
         if (!isSupported) return SingBoxStartResult.UNSUPPORTED_DEVICE
         if (allowedPackages.isNotEmpty() && disallowedPackages.isNotEmpty()) {
             return SingBoxStartResult.INVALID_APP_ROUTING
         }
-        val outbound = runCatching {
-            SingBoxProfileParser.outbound(
+        var trackSelection = false
+        val config = runCatching {
+            if (profile.trimStart().startsWith(char = '{')) {
+                return@runCatching SingBoxRawConfig.validate(
+                    profile = profile,
+                    proxyOnly = proxyOptions.proxyOnly,
+                )
+            }
+            val primary = SingBoxProfileParser.outbound(
                 profile = profile,
                 dns = dnsOptions,
-            ).toString()
+                options = outboundOptions,
+            )
+            val seen = mutableSetOf(profile)
+            val alternatives = fallbackProfiles.mapIndexedNotNull { index, alternative ->
+                if (!seen.add(alternative)) return@mapIndexedNotNull null
+                runCatching {
+                    SingBoxProfileParser.outbound(
+                        profile = alternative,
+                        dns = dnsOptions,
+                        options = outboundOptions,
+                    ).put("tag", "${SingBoxOutboundGroup.PROFILE_TAG_PREFIX}${index + 1}")
+                }.getOrNull()
+            }
+            trackSelection = alternatives.isNotEmpty() && balancerStrategy == null
+            SingBoxConfig.forVpn(
+                SingBoxOutboundGroup.create(
+                    primary = primary,
+                    alternatives = alternatives,
+                    balancerStrategy = balancerStrategy,
+                    probe = probeOptions,
+                ),
+                tunOptions,
+                dnsOptions,
+                SingBoxRouteConfig.create(
+                    options = routingOptions,
+                    dns = dnsOptions,
+                ),
+                SingBoxProxyInbounds.create(options = proxyOptions),
+                proxyOptions.proxyOnly,
+                logLevel.lowercase(Locale.ROOT)
+                    .takeIf { it in setOf("trace", "debug", "info", "warn", "error", "fatal", "panic") }
+                    ?: "warn",
+            )
         }.getOrElse { return SingBoxStartResult.INVALID_PROFILE }
-        if (prepareVpnPermission() != null) return SingBoxStartResult.PERMISSION_REQUIRED
+        if (!proxyOptions.proxyOnly && prepareVpnPermission() != null) return SingBoxStartResult.PERMISSION_REQUIRED
 
-        val route = runCatching {
-            SingBoxRouteConfig.create(
-                options = routingOptions,
-                dns = dnsOptions,
-            ).toString()
-        }.getOrElse {
-            mutableLogs.value = emptyList()
-            appendLog(severity = SingBoxLogEntry.Severity.ERROR, message = "Could not build the routing configuration")
+        val configFile = try {
+            File.createTempFile("singbox-session-", ".json", context.cacheDir)
+        } catch (_: IOException) {
             return SingBoxStartResult.FAILED
         }
-        val current = Session()
+        val current = Session(configFile = configFile)
         session = current
         mutableLogs.value = emptyList()
         mutableState.value = SingBoxState.CONNECTING
         return try {
+            configFile.writeText(text = config)
             context.startForegroundService(serviceIntent().apply {
-                putExtra(VpnServiceContract.OUTBOUND_CONFIG, outbound)
+                putExtra(VpnServiceContract.CONFIG, configFile.name)
+                putExtra(VpnServiceContract.PROXY_ONLY, proxyOptions.proxyOnly)
                 putExtra(VpnServiceContract.NOTIFICATION_TITLE, notificationTitle)
-                putExtra(VpnServiceContract.TUN_MTU, tunOptions.mtu)
-                putExtra(VpnServiceContract.TUN_IP_MODE, tunOptions.ipMode.name)
-                putExtra(VpnServiceContract.REMOTE_DNS, dnsOptions.remote)
-                putExtra(VpnServiceContract.DIRECT_DNS, dnsOptions.direct)
-                putExtra(VpnServiceContract.REMOTE_DNS_STRATEGY, dnsOptions.remoteStrategy.name)
-                putExtra(VpnServiceContract.DIRECT_DNS_STRATEGY, dnsOptions.directStrategy.name)
-                putExtra(VpnServiceContract.FAKE_IP, dnsOptions.fakeIp)
-                putExtra(VpnServiceContract.ROUTE_CONFIG, route)
+                putExtra(VpnServiceContract.TRACK_SELECTION, trackSelection)
+                if (trackSelection && fallbackNotificationTitles.isNotEmpty()) {
+                    putStringArrayListExtra(VpnServiceContract.FALLBACK_TITLES, ArrayList(fallbackNotificationTitles))
+                }
                 putExtra(VpnServiceContract.RECEIVER, current.receiver)
                 putExtras(Bundle().apply { putBinder(VpnServiceContract.CLIENT, current.token) })
                 putStringArrayListExtra(
@@ -173,6 +298,10 @@ class SingBox private constructor(private val context: Context) {
             monitor(current = current)
             handler.postDelayed(current.deadline, START_TIMEOUT_MS)
             SingBoxStartResult.REQUESTED
+        } catch (_: IOException) {
+            appendLog(severity = SingBoxLogEntry.Severity.ERROR, message = "Could not write the core configuration")
+            complete(current = current, phase = SingBoxState.FAILED)
+            SingBoxStartResult.FAILED
         } catch (_: RuntimeException) {
             appendLog(severity = SingBoxLogEntry.Severity.ERROR, message = "Android rejected the VPN service start")
             complete(current = current, phase = SingBoxState.FAILED)
@@ -232,6 +361,11 @@ class SingBox private constructor(private val context: Context) {
             VpnServiceContract.STOPPED -> complete(current = current, phase = SingBoxState.DISCONNECTED)
             VpnServiceContract.FAILED -> complete(current = current, phase = SingBoxState.FAILED)
             VpnServiceContract.LOGS -> appendCoreLogs(data = data)
+            VpnServiceContract.PROFILE_SELECTED -> {
+                if (state.value == SingBoxState.CONNECTED) {
+                    mutableActiveProfileIndex.value = data?.getInt(VpnServiceContract.PROFILE_INDEX, -1)?.takeIf { it >= 0 }
+                }
+            }
             VpnServiceContract.TRAFFIC -> {
                 if (state.value != SingBoxState.CONNECTED) return
                 mutableTraffic.value = data?.let {
@@ -281,7 +415,9 @@ class SingBox private constructor(private val context: Context) {
     ) {
         if (session !== current) return
         session = null
+        current.configFile.delete()
         mutableTraffic.value = null
+        mutableActiveProfileIndex.value = null
         handler.removeCallbacks(current.deadline)
         if (current.bound) context.unbindService(current)
         mutableState.value = phase
@@ -301,7 +437,7 @@ class SingBox private constructor(private val context: Context) {
         }
     }
 
-    private inner class Session : ServiceConnection {
+    private inner class Session(val configFile: File) : ServiceConnection {
         val token = Binder()
         var bound = false
         var commands: Messenger? = null
@@ -344,6 +480,9 @@ class SingBox private constructor(private val context: Context) {
     }
 
     companion object {
+        /** Version of the bundled native core, available without loading JNI. */
+        const val CORE_VERSION = "1.15.0-beta.1"
+        const val MAX_LATENCY_BATCH_SIZE = LatencyContract.MAX_BATCH_SIZE
         private const val START_TIMEOUT_MS = 15_000L
         private const val MAX_LOGS = 200
 
