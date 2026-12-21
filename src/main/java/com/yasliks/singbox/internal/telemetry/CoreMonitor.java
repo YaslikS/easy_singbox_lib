@@ -31,13 +31,13 @@ public final class CoreMonitor implements CommandClientHandler, AutoCloseable {
     private static final String TAG = "SingBoxMonitor";
     private static final int LOG_BATCH_SIZE = 24;
     private static final int MAX_LOG_MESSAGE_LENGTH = 1024;
-    private static final int CORE_WARNING_LEVEL = 3;
     private static final Pattern TERMINAL_ESCAPE = Pattern.compile("\u001B\\[[0-?]*[ -/]*[@-~]");
     private final Consumer<SingBoxTraffic> onTraffic;
     private final Consumer<Bundle> onLogs;
     private final IntConsumer onProfileSelected;
     private final CommandClient client;
     private volatile boolean closed;
+    private volatile int logLevel = 3;
 
     public CoreMonitor(Consumer<SingBoxTraffic> onTraffic, Consumer<Bundle> onLogs, IntConsumer onProfileSelected) {
         this.onTraffic = onTraffic;
@@ -89,7 +89,7 @@ public final class CoreMonitor implements CommandClientHandler, AutoCloseable {
                 LogEntry entry = logs.next();
                 int level = entry.getLevel();
                 // The native platform writer can receive messages below the configured level.
-                if (level > CORE_WARNING_LEVEL) continue;
+                if (level > logLevel) continue;
                 levels[messages.size()] = level;
                 String message = TERMINAL_ESCAPE.matcher(entry.getMessage()).replaceAll("");
                 messages.add(message.substring(0, Math.min(message.length(), MAX_LOG_MESSAGE_LENGTH)));
@@ -116,7 +116,7 @@ public final class CoreMonitor implements CommandClientHandler, AutoCloseable {
     @Override public void connected() {}
     @Override public void clearLogs() {}
     @Override public void initializeClashMode(StringIterator modes, String currentMode) {}
-    @Override public void setDefaultLogLevel(int level) {}
+    @Override public void setDefaultLogLevel(int level) { logLevel = level; }
     @Override public void updateClashMode(String mode) {}
     @Override public void writeConnectionEvents(ConnectionEvents events) {}
     @Override
