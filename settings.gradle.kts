@@ -17,4 +17,4 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "easy-singbox"
+rootProject.name = "easy_singbox_lib"
