@@ -491,7 +491,11 @@ class SingBox private constructor(private val context: Context) {
 
         @JvmStatic
         val isSupported: Boolean
-            get() = Process.is64Bit() && "arm64-v8a" in Build.SUPPORTED_64_BIT_ABIS
+            get() = if (Process.is64Bit()) {
+                "arm64-v8a" in Build.SUPPORTED_64_BIT_ABIS
+            } else {
+                "armeabi-v7a" in Build.SUPPORTED_32_BIT_ABIS
+            }
 
         @JvmStatic
         fun isOpenedFromVpnNotification(intent: Intent): Boolean =

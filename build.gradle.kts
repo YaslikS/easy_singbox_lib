@@ -34,6 +34,7 @@ abstract class ExtractLibbox : DefaultTask() {
         val archive = archives.zipTree(aar)
         val jar = classesJar.get().asFile
         val jni = jniDirectory.get().asFile
+        val nativeLibraries = listOf("arm64-v8a/libbox.so", "armeabi-v7a/libbox.so")
         fileSystem.sync {
             from(archive)
             include("classes.jar")
@@ -41,13 +42,13 @@ abstract class ExtractLibbox : DefaultTask() {
         }
         fileSystem.sync {
             from(archive)
-            include("jni/arm64-v8a/libbox.so")
+            include(nativeLibraries.map { "jni/$it" })
             includeEmptyDirs = false
-            eachFile { relativePath = RelativePath(true, "arm64-v8a", "libbox.so") }
+            eachFile { relativePath = RelativePath(true, *relativePath.segments.drop(1).toTypedArray()) }
             into(jni)
         }
-        check(jar.isFile && jni.resolve("arm64-v8a/libbox.so").isFile) {
-            "libbox.aar must contain classes.jar and jni/arm64-v8a/libbox.so. Fetch the AAR with Git LFS."
+        check(jar.isFile && nativeLibraries.all { jni.resolve(it).isFile }) {
+            "libbox.aar must contain classes.jar and libbox.so for ARM32 and ARM64. Fetch the AAR with Git LFS."
         }
     }
 }
