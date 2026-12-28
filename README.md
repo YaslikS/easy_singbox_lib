@@ -1,152 +1,266 @@
-# Android sing-box module
+# 🚀 EasySingBox Lib
 
-## SDK API
+[![JitPack](https://jitpack.io/v/YaslikS/easy_singbox_lib.svg)](https://jitpack.io/#YaslikS/easy_singbox_lib)
+[![Android Min SDK](https://img.shields.io/badge/Min%20SDK-26%2B-brightgreen.svg)](https://developer.android.com)
+[![Architecture](https://img.shields.io/badge/ABI-arm64--v8a-blue.svg)](https://developer.android.com/ndk/guides/abis)
 
-Use the SDK from the host application's main process:
+**EasySingBox Lib** is an Android SDK for integrating a VPN client based on **sing-box**. It handles profile parsing, the Android VPN service and TUN interface, split tunneling, and connection monitoring.
+
+> **Requirements:** Android 8.0 (API 26) or newer and a 64-bit ARM device. The bundled native core currently supports **`arm64-v8a` only**; x86/x86_64 emulators and 32-bit devices are not supported. Check `SingBox.isSupported` before starting.
+
+---
+
+## ✨ Features
+
+- ⚡ **Quick integration:** Start and stop a VPN through the `SingBox` facade.
+- 🔒 **Protocols:** VLESS, Trojan, Shadowsocks, Hysteria2, and native sing-box JSON configurations.
+- 🔀 **Split tunneling:** Include or bypass selected Android applications.
+- 🌐 **DNS and routing:** Custom DNS, FakeIP, IP-family selection, domain/IP rules, and remote rule sets.
+- ⚙️ **Advanced options:** TUN MTU, strict routing, local and authenticated LAN proxies, multiplexing, and TLS fragmentation.
+- 📊 **Monitoring:** Observe connection state, traffic, and diagnostics with `StateFlow`.
+- ⏱️ **Latency testing:** Measure HTTPS latency for one profile or a batch without starting a VPN.
+- 🔁 **Alternatives:** Configure fallback profiles, automatic selection, or a balancer.
+
+---
+
+## 🛠 Installation
+
+### 1. Add JitPack to `settings.gradle.kts`
 
 ```kotlin
-val singBox = SingBox.getInstance(context = context)
-
-if (SingBox.isSupported) {
-    val permissionIntent = singBox.prepareVpnPermission()
-    // If permissionIntent is non-null, launch it with an Activity Result
-    // launcher and wait for RESULT_OK before requesting the connection.
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+        maven { url = uri("https://jitpack.io") }
+    }
 }
 ```
 
-Once Android grants permission, call `singBox.startVpn(profile = profile)` with
-a VLESS, Trojan, Shadowsocks, or Hysteria2 (`hysteria2://` or `hy2://`) share link. VLESS and Trojan
-support TCP, WebSocket, gRPC, and HTTP Upgrade. Shadowsocks accepts SIP002
-and legacy links without plugins. Raw JSON profiles, certificate verification
-opt-outs, and Hysteria2 port hopping are not supported.
-`REQUESTED` means Android accepted the start
-request. Collect `singBox.state` (`StateFlow<SingBoxState>`) to observe when
-the tunnel connects, stops, or fails. Call `singBox.stopVpn()` to disconnect.
-You can optionally pass either `allowedPackages` or `disallowedPackages`.
-Android routes all apps when both lists are empty. Packages removed after
-selection are skipped. A nonempty allowlist with no remaining packages fails
-instead of routing all apps. On Android 11 and later, hosts must make
-allowlisted packages visible to the app through Android package visibility.
-Customize the TUN MTU with `SingBoxTunOptions`. The SDK uses the native TUN
-stack of sing-box 1.15.
-Set `ipMode` to choose IPv4-only, IPv6-only, or dual-stack TUN. The SDK
-enforces a minimum MTU of 1280 bytes when IPv6 is enabled. In dual-stack
-mode, the IP preference sets the DNS default unless a remote DNS strategy
-has been explicitly configured.
+### 2. Add the dependency
 
-`SingBoxDnsOptions` accepts UDP, TCP, HTTPS, and `local` DNS endpoints. The
-remote resolver's network requests go through the proxy unless `local` is
-selected explicitly. The direct resolver bootstraps hostnames of the proxy
-and remote resolver. A hostname in the direct resolver itself is bootstrapped
-using Android DNS on the underlying network.
-Set `fakeIp` to enable synthetic answers for the address families routed
-through TUN.
+Using a version catalog (`gradle/libs.versions.toml`):
 
-`SingBoxRoutingOptions` accepts ordered domain, domain suffix, IP prefix,
-and HTTPS rule-set rules with direct, proxy, or reject actions. The first
-matching rule wins and unmatched traffic goes through the proxy. The SDK
-downloads `.srs` and `.json` rule sets through the proxy and keeps a local
-cache. `resolveDestination` can resolve destinations before matching rules
-using the real remote DNS transport, even when FakeIP is enabled.
+```toml
+[versions]
+easySingbox = "0.1.1"
 
-`singBox.traffic` exposes session totals in bytes and current transfer rates in
-bytes per second. It emits `null` until statistics are available and resets when
-the VPN stops. The statistics subscription does not control the VPN lifecycle.
+[libraries]
+easy-singbox-lib = { group = "com.github.YaslikS", name = "easy_singbox_lib", version.ref = "easySingbox" }
+```
 
-`singBox.logs` exposes the last 200 in-memory diagnostics for the most recent
-connection attempt, including VPN lifecycle messages and core warnings and
-errors. Logs remain available after disconnection and are replaced at the
-next start.
+```kotlin
+dependencies {
+    implementation(libs.easy.singbox.lib)
+}
+```
 
-The host owns the permission UI and starts the VPN from a context where Android
-allows starting a foreground service. The SDK owns the service, native core,
-Android TUN, and service notification. `CONNECTED` means the tunnel is up;
-remote server reachability depends on the traffic subsequently sent through it.
-The host can pass `notificationTitle` to display the active server name. On
-Android 13 or later, the host requests notification permission. On Android 16
-or later, the SDK requests a promoted ongoing notification for Live Updates;
-the system decides whether to promote it.
+Or add it directly to the app module:
 
-The `SingBox` facade exposes the SDK API. Connection options and telemetry
-models live in `com.yasliks.singbox.model`. The `internal` packages separate
-profile and configuration assembly, the Android platform bridges, the VPN
-service and IPC, native telemetry, and notification rendering.
+```kotlin
+dependencies {
+    implementation("com.github.YaslikS:easy_singbox_lib:0.1.1")
+}
+```
 
-`measureLatency()` and `measureLatencyBatch()` measure HTTPS through the
-specified profiles without establishing or changing the VPN. The batch API
-reports one result per input and accepts up to `MAX_LATENCY_BATCH_SIZE`
-profiles. Probes run in `:singbox_probe` with sockets bound to Android's
-physical network. Hosts that also embed another native core must not
-initialize it in either `:singbox` or `:singbox_probe`.
+### 3. Android manifest and permissions
 
-Pass `SingBoxProxyOptions` to `startVpn()` to enable mixed HTTP/SOCKS5
-listeners. The local listener binds to `127.0.0.1`; the IPv4 LAN listener
-requires credentials. With `proxyOnly = true`, the SDK starts the proxy
-without opening TUN or requesting VPN consent. On Android 17, hosts
-targeting API 37 must request local network access for LAN clients.
+The SDK declares its VPN and latency services and required permissions in its own manifest. Android merges these into the app manifest; **do not register the services a second time**.
 
-`SingBoxOutboundOptions` enables h2mux for compatible profiles and native
-TLS fragmentation for TLS over TCP, excluding REALITY. TLS links also accept
-`min_version`, `max_version` (`1.2` or `1.3`), and `cipher_suites`.
-`SingBoxTunOptions.strictRoute` uses default routes for enabled address
-families without route exclusions; Android app selection still applies.
+The host app must obtain VPN consent before starting a VPN. On Android 13 and later, request notification permission as appropriate. On Android 11 and later, packages used in an allowlist must be visible to the host app, for example:
 
-You can paste a native sing-box JSON document into the server configuration
-field. VPN mode requires exactly one TUN inbound. Proxy-only mode requires
-an HTTP, SOCKS or mixed inbound and disallows TUN. The document controls
-its own listeners, DNS and routing; Android app selection still comes
-from the host. Native JSON profiles are not included in share-link probes
-or subscription auto-selection.
+```xml
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <queries>
+        <package android:name="com.android.chrome" />
+    </queries>
+    <application />
+</manifest>
+```
 
-## Build and consume the SDK
+---
 
-The `easy_singbox_lib` repository is a standalone Gradle project. Use JDK 17 or newer,
-Android SDK 37 (set `ANDROID_HOME` or `sdk.dir` in `local.properties`), and
-fetch `libs/libbox.aar` via Git LFS before building.
+## 🚀 Quick Start
+
+### 1. Initialize the SDK
+
+Use the SDK from the application's main process:
+
+```kotlin
+import com.yasliks.singbox.SingBox
+
+val singBox = SingBox.getInstance(context.applicationContext)
+if (!SingBox.isSupported) {
+    // Inform the user that this device is unsupported.
+}
+```
+
+### 2. Request VPN permission and connect
+
+Register the launcher in an `Activity` or `Fragment`. Start only after Android grants consent:
+
+```kotlin
+import android.app.Activity
+import androidx.activity.result.contract.ActivityResultContracts
+import com.yasliks.singbox.SingBox
+import com.yasliks.singbox.SingBoxStartResult
+
+private val singBox by lazy { SingBox.getInstance(applicationContext) }
+private var pendingProfile: String? = null
+
+private val vpnPermission = registerForActivityResult(
+    ActivityResultContracts.StartActivityForResult()
+) { result ->
+    val profile = pendingProfile
+    pendingProfile = null
+    if (result.resultCode == Activity.RESULT_OK && profile != null) {
+        startVpn(profile)
+    }
+}
+
+fun connectVpn(profile: String) {
+    if (!SingBox.isSupported) return
+    val intent = singBox.prepareVpnPermission()
+    if (intent == null) {
+        startVpn(profile)
+    } else {
+        pendingProfile = profile
+        vpnPermission.launch(intent)
+    }
+}
+
+private fun startVpn(profile: String) {
+    when (val result = singBox.startVpn(profile = profile)) {
+        SingBoxStartResult.REQUESTED -> { /* Observe singBox.state. */ }
+        else -> { /* Display or handle result. */ }
+    }
+}
+
+fun disconnectVpn() {
+    singBox.stopVpn()
+}
+```
+
+Start the VPN while Android permits the app to start a foreground service. `REQUESTED` means the request was accepted, **not** that the remote server is reachable. `CONNECTED` means the TUN is established; verify actual traffic separately.
+
+### 3. Split tunneling
+
+```kotlin
+singBox.startVpn(
+    profile = profile,
+    allowedPackages = listOf("com.android.chrome"),
+)
+```
+
+Use `disallowedPackages` instead to bypass selected apps; do not supply both lists. Two empty lists route all apps. Uninstalled packages are skipped, but a nonempty allowlist with no usable packages fails instead of routing all apps.
+
+---
+
+## ⚙️ Advanced Settings
+
+Options are passed when starting a session:
+
+```kotlin
+import com.yasliks.singbox.model.SingBoxDnsOptions
+import com.yasliks.singbox.model.SingBoxTunOptions
+import com.yasliks.singbox.model.SingBoxTunnelIpMode
+
+singBox.startVpn(
+    profile = profile,
+    allowedPackages = emptyList(),
+    disallowedPackages = emptyList(),
+    notificationTitle = "My Server",
+    tunOptions = SingBoxTunOptions(
+        mtu = 1400,
+        ipMode = SingBoxTunnelIpMode.PREFER_IPV4,
+        strictRoute = true,
+    ),
+    dnsOptions = SingBoxDnsOptions(
+        remote = "https://1.1.1.1/dns-query",
+        direct = "local",
+        fakeIp = false,
+    ),
+)
+```
+
+- **TUN:** Choose IPv4, IPv6, or dual-stack mode. When IPv6 is enabled, the effective MTU is at least 1280 bytes.
+- **DNS:** Endpoints support IP addresses, `udp://`, `tcp://`, `https://`, and `local`. The remote resolver normally uses the proxy; the direct resolver bootstraps hostnames.
+- **Routing:** `SingBoxRoutingOptions` supports ordered domain, domain suffix, IP prefix, and HTTPS rule-set rules with direct, proxy, or reject actions. The first matching rule wins; unmatched traffic uses the proxy.
+- **Proxies:** `SingBoxProxyOptions` configures HTTP/SOCKS5 listeners. The LAN listener requires credentials. Proxy-only mode does not create a TUN or require VPN consent. On Android 17, hosts targeting API 37 must request local network access for LAN clients.
+- **Outbound options:** `SingBoxOutboundOptions` supports h2mux for compatible profiles and TLS fragmentation for TLS over TCP, excluding REALITY.
+- **Alternative profiles:** Supply fallback profiles for automatic selection or use `SingBoxBalancerStrategy`. `activeProfileIndex` reports the selected profile during automatic selection.
+
+---
+
+## 📊 State, Logs & Traffic
+
+The SDK exposes `StateFlow` values that can be collected in Compose or coroutines:
+
+```kotlin
+@Composable
+fun VpnStatus(singBox: SingBox) {
+    val state by singBox.state.collectAsState()
+    val traffic by singBox.traffic.collectAsState()
+    val logs by singBox.logs.collectAsState()
+
+    Column {
+        Text("VPN: $state")
+        traffic?.let {
+            Text("Download: ${it.downloadBytesPerSecond} B/s")
+            Text("Upload: ${it.uploadBytesPerSecond} B/s")
+            Text("Downloaded: ${it.downloadedBytes} B")
+            Text("Uploaded: ${it.uploadedBytes} B")
+        }
+        Text("Recent log entries: ${logs.size}")
+    }
+}
+```
+
+`traffic` is `null` until statistics are available and resets when the VPN stops. Logs retain up to 200 entries from the most recent attempt. The host app is responsible for adding Compose dependencies and imports for the UI example.
+
+### Latency
+
+Call the suspend function from a coroutine:
+
+```kotlin
+val result = singBox.measureLatency(profile)
+```
+
+The result is `SingBoxLatencyResult.Reachable`, `NoResponse`, or `Failed`. `measureLatencyBatch()` reports a result for each profile. Probes run in `:singbox_probe` without changing the VPN; do not initialize another native core in `:singbox` or `:singbox_probe`.
+
+---
+
+## 💡 Supported Configuration Formats
+
+1. **VLESS** links, including TLS/REALITY, with TCP, WebSocket, gRPC, or HTTP Upgrade.
+2. **Trojan** links with TCP, WebSocket, gRPC, or HTTP Upgrade.
+3. **Shadowsocks** SIP002 or legacy links without plugins.
+4. **Hysteria2** links (`hysteria2://` or `hy2://`); port hopping is not supported.
+5. **Native sing-box JSON:** VPN mode requires exactly one TUN inbound. Proxy-only mode requires an HTTP, SOCKS, or mixed inbound and disallows TUN. JSON profiles are not used in share-link probes or automatic profile selection.
+
+Certificate verification opt-outs are not supported. Keep server credentials and configuration links private.
+
+---
+
+## 🔧 Build from Source
+
+Use JDK 17 or newer, Android SDK 37, and Git LFS:
 
 ```sh
+git lfs pull
 ./gradlew publishReleasePublicationToSdkRepository
 ```
 
-The Maven repository is generated at `build/maven-repository`. Add it to the
-consumer's repositories, alongside Google Maven and Maven Central, and add:
+The local Maven repository is generated at `build/maven-repository`; the default local coordinates are `com.yasliks:easy-singbox:0.1.0`. Use `publishReleasePublicationToMavenLocal` for Maven Local, or include `:easy_singbox_lib` as a source module with AGP 9.3.1.
 
-```kotlin
-implementation("com.yasliks:easy-singbox:0.1.0")
-```
-
-Use `./gradlew publishReleasePublicationToMavenLocal` to publish to Maven Local
-instead. Publication coordinates accept `-Pgroup=...` and `-Pversion=...`.
-For source integration, include `:easy_singbox_lib` as an Android library module
-and depend on `project(":easy_singbox_lib")`; the host build must resolve AGP 9.3.1.
-The SDK provides the relocated Java bridge, ARM64 native core, manifest, and
-R8 consumer rules in both forms.
-
-## Rebuild the native core
+### Rebuild the native core
 
 `libs/libbox.aar` is built from [sing-box v1.15.0-beta.1](https://github.com/SagerNet/sing-box/tree/v1.15.0-beta.1) for `armeabi-v7a` and `arm64-v8a`.
 
-To reproduce the AAR, check out sing-box `v1.15.0-beta.1` and [SagerNet gomobile v0.1.13](https://github.com/SagerNet/gomobile/tree/v0.1.13) in sibling `sing-box` and `gomobile` directories. Apply `gomobile-v0.1.13.patch` to the gomobile checkout. It separates the Java/JNI bridge and AAR manifest namespace from Hiddify.
+Check out sing-box and [SagerNet gomobile v0.1.13](https://github.com/SagerNet/gomobile/tree/v0.1.13) in sibling `sing-box` and `gomobile` directories. Apply `gomobile-v0.1.13.patch` to gomobile. Copy `native/balancer.go` into `sing-box/protocol/group/easyvpn_balancer.go` and apply `native/sing-box-v1.15.0-beta.1.patch` to sing-box.
 
-Copy `native/balancer.go` into `sing-box/protocol/group/easyvpn_balancer.go`
-and apply `native/sing-box-v1.15.0-beta.1.patch` to the sing-box checkout to
-register the SDK's subscription balancer. Pass a `SingBoxBalancerStrategy`
-with alternative profiles when starting a session. Round-robin rotates new
-connections, consistent hashing uses the destination host, and sticky sessions
-use the client identity and destination host. HTTPS health checks prioritize
-reachable members. Existing connections are not redistributed.
-
-For automatic selection with failover, `activeProfileIndex` reports the
-selected TCP profile. Index zero is the primary profile; subsequent indices
-refer to the original alternative list. Pass `fallbackNotificationTitles`
-in the same order to update the ongoing notification when the selection changes.
-
-`SingBoxProbeOptions` configures the HTTPS URL for latency probes and the URL
-and interval for automatic subscription checks during a session. Pass the
-same `SingBoxOutboundOptions` to session start and latency probes when
-using custom multiplexing or TLS settings.
-
-Use Go 1.26.11, OpenJDK 17, and Android SDK with NDK r28. Set `JAVA_HOME` and `ANDROID_HOME` and put `$JAVA_HOME/bin` on `PATH`. Use an isolated `GOPATH`, with `GOBIN="$GOPATH/bin"` and `$GOBIN` first on `PATH`. Then run from the parent directory:
+Use Go 1.26.11, OpenJDK 17, Android SDK with NDK r28, and an isolated `GOPATH`. Set `JAVA_HOME`, `ANDROID_HOME`, and `GOBIN="$GOPATH/bin"`; put `$JAVA_HOME/bin` and `$GOBIN` on `PATH`. From the parent directory:
 
 ```sh
 (cd gomobile && go install ./cmd/gomobile ./cmd/gobind)
@@ -155,4 +269,14 @@ go mod edit -replace github.com/sagernet/gomobile=../gomobile
 go run ./cmd/internal/build_libbox -target android -platform android/arm,android/arm64
 ```
 
-Replace `libs/libbox.aar` with the resulting `libbox.aar`. The service stays in `:singbox` because loading both native Go cores in the same process was order-dependent on the test device.
+Replace `libs/libbox.aar` with the resulting AAR. The service runs in `:singbox` to isolate the native core from other Go cores in the host app.
+
+---
+
+## ⚖️ License & Credits
+
+This project is licensed under the [GNU General Public License v3.0](LICENSE.md) and includes [sing-box](https://github.com/SagerNet/sing-box). Review the applicable license obligations when distributing an application that uses this SDK.
+
+## ⚠️ Disclaimer
+
+This library is provided **as is**, without warranty. Users are responsible for complying with applicable laws and network policies.
