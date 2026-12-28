@@ -6,7 +6,7 @@
 
 **EasySingBox Lib** is an Android SDK for integrating a VPN client based on **sing-box**. It handles profile parsing, the Android VPN service and TUN interface, split tunneling, and connection monitoring.
 
-> **Requirements:** Android 8.0 (API 26) or newer and a 64-bit ARM device. The bundled native core currently supports **`arm64-v8a` only**; x86/x86_64 emulators and 32-bit devices are not supported. Check `SingBox.isSupported` before starting.
+> **Requirements:** Android 8.0 (API 26) or newer and an ARM device. The bundled native core supports **`armeabi-v7a` and `arm64-v8a`**. Check `SingBox.isSupported` before starting.
 
 ---
 
