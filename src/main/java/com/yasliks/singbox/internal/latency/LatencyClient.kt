@@ -33,6 +33,7 @@ internal class LatencyClient(private val context: Context) {
         dns: SingBoxDnsOptions,
         probe: SingBoxProbeOptions,
         outboundOptions: SingBoxOutboundOptions,
+        timeoutMillis: Long,
         onResult: suspend (Int, SingBoxLatencyResult) -> Unit,
     ) = lock.withLock {
         val remaining = profiles.indices.toMutableSet()
@@ -45,8 +46,13 @@ internal class LatencyClient(private val context: Context) {
             }
         }
         channelFlow {
-            withTimeoutOrNull(timeMillis = 15_000L) {
-                results(configs = configs, dns = dns, probeUrl = probe.url).collect { send(element = it) }
+            withTimeoutOrNull(timeMillis = timeoutMillis + 10_500L) {
+                results(
+                    configs = configs,
+                    dns = dns,
+                    probeUrl = probe.url,
+                    timeoutMillis = timeoutMillis,
+                ).collect { send(element = it) }
             }
         }.collect { (index, result) ->
             if (remaining.remove(index)) onResult(index, result)
@@ -58,6 +64,7 @@ internal class LatencyClient(private val context: Context) {
         configs: List<String>,
         dns: SingBoxDnsOptions,
         probeUrl: String,
+        timeoutMillis: Long,
     ) = callbackFlow {
         val receiver = Messenger(Handler(Looper.getMainLooper()) { message ->
             when (message.what) {
@@ -88,6 +95,7 @@ internal class LatencyClient(private val context: Context) {
                             putString(LatencyContract.DIRECT_DNS, dns.direct)
                             putString(LatencyContract.DIRECT_STRATEGY, dns.directStrategy.name)
                             putString(LatencyContract.PROBE_URL, probeUrl)
+                            putLong(LatencyContract.TIMEOUT_MS, timeoutMillis)
                         }
                     })
                 } catch (_: RemoteException) {

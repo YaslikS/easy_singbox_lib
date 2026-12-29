@@ -8,6 +8,7 @@ internal object LatencyContract {
     const val DIRECT_DNS = "directDns"
     const val DIRECT_STRATEGY = "directStrategy"
     const val PROBE_URL = "probeUrl"
+    const val TIMEOUT_MS = "timeoutMillis"
     const val INDEX = "index"
     const val DELAY = "delay"
     const val FAILED = -1

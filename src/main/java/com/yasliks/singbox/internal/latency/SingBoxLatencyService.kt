@@ -54,6 +54,7 @@ class SingBoxLatencyService : Service() {
                     configs = profiles,
                     dns = dns,
                     url = requireNotNull(data.getString(LatencyContract.PROBE_URL)),
+                    timeoutMillis = data.getLong(LatencyContract.TIMEOUT_MS, 4_500L).coerceIn(1_000L, 15_000L),
                 ) { index, delay ->
                     receiver.post(code = LatencyContract.RESULT, payload = Bundle().apply {
                         putInt(LatencyContract.INDEX, index)

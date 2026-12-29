@@ -97,7 +97,24 @@ class SingBox private constructor(private val context: Context) {
         probeOptions: SingBoxProbeOptions,
         outboundOptions: SingBoxOutboundOptions,
         onResult: suspend (Int, SingBoxLatencyResult) -> Unit,
+    ) = measureLatencyBatch(
+        profiles = profiles,
+        dnsOptions = dnsOptions,
+        probeOptions = probeOptions,
+        outboundOptions = outboundOptions,
+        timeoutMillis = 4_500L,
+        onResult = onResult,
+    )
+
+    suspend fun measureLatencyBatch(
+        profiles: List<String>,
+        dnsOptions: SingBoxDnsOptions,
+        probeOptions: SingBoxProbeOptions,
+        outboundOptions: SingBoxOutboundOptions,
+        timeoutMillis: Long,
+        onResult: suspend (Int, SingBoxLatencyResult) -> Unit,
     ) {
+        require(timeoutMillis in 1_000L..15_000L)
         require(profiles.size <= MAX_LATENCY_BATCH_SIZE)
         if (profiles.isEmpty()) return
         if (isSupported) {
@@ -106,6 +123,7 @@ class SingBox private constructor(private val context: Context) {
                 dns = dnsOptions,
                 probe = probeOptions,
                 outboundOptions = outboundOptions,
+                timeoutMillis = timeoutMillis,
                 onResult = onResult,
             )
         } else {

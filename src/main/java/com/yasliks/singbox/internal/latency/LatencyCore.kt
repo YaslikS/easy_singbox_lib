@@ -38,6 +38,7 @@ internal class LatencyCore(private val context: Context) {
         configs: List<String>,
         dns: SingBoxDnsOptions,
         url: String,
+        timeoutMillis: Long,
         onResult: (Int, Int) -> Unit,
     ) = nativeLock.withLock {
         val directory = createTempDirectory(
@@ -97,7 +98,7 @@ internal class LatencyCore(private val context: Context) {
                                 pending.getValue(tag).complete(LatencyContract.FAILED)
                             }
                             launch {
-                                val result = withTimeoutOrNull(timeMillis = 4_500L) { pending.getValue(tag).await() }
+                                 val result = withTimeoutOrNull(timeMillis = timeoutMillis) { pending.getValue(tag).await() }
                                     ?: LatencyContract.NO_RESPONSE
                                 onResult(index, result)
                             }
