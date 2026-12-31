@@ -198,7 +198,8 @@ public final class SingBoxVpnService extends VpnService {
             if (coreMonitor != null) coreMonitor.close();
             coreMonitor = null;
             publishTraffic(null);
-            publishLog(3, "Could not subscribe to core logs and traffic statistics");
+            publishLog(3, "Could not subscribe to core logs and traffic statistics ("
+                + failure.getClass().getSimpleName() + ")");
         }
     }
 
@@ -333,13 +334,17 @@ public final class SingBoxVpnService extends VpnService {
                     }
                 }
             } catch (Exception failure) {
-                Log.w(TAG, "Could not close sing-box");
+                String message = "Could not close sing-box (" + failure.getClass().getSimpleName() + ")";
+                publishLog(3, message);
+                Log.w(TAG, message);
             } finally {
                 try {
                     if (networkMonitor != null) networkMonitor.stop();
                     if (tunnel != null) tunnel.close();
                 } catch (Exception failure) {
-                    Log.w(TAG, "Could not close sing-box TUN");
+                    String message = "Could not close sing-box TUN (" + failure.getClass().getSimpleName() + ")";
+                    publishLog(3, message);
+                    Log.w(TAG, message);
                 }
                 main.post(() -> {
                     stopForeground(STOP_FOREGROUND_REMOVE);

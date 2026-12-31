@@ -237,6 +237,10 @@ class SingBox private constructor(private val context: Context) {
         if (session != null) return SingBoxStartResult.BUSY
         if (!isSupported) return SingBoxStartResult.UNSUPPORTED_DEVICE
         if (allowedPackages.isNotEmpty() && disallowedPackages.isNotEmpty()) {
+            appendLog(
+                severity = SingBoxLogEntry.Severity.WARNING,
+                message = "App routing rejected: allow and bypass lists were both supplied",
+            )
             return SingBoxStartResult.INVALID_APP_ROUTING
         }
         var trackSelection = false
@@ -283,12 +287,22 @@ class SingBox private constructor(private val context: Context) {
                     .takeIf { it in setOf("trace", "debug", "info", "warn", "error", "fatal", "panic") }
                     ?: "warn",
             )
-        }.getOrElse { return SingBoxStartResult.INVALID_PROFILE }
+        }.getOrElse { failure ->
+            appendLog(
+                severity = SingBoxLogEntry.Severity.ERROR,
+                message = "Could not prepare the core configuration (${failure.javaClass.simpleName})",
+            )
+            return SingBoxStartResult.INVALID_PROFILE
+        }
         if (!proxyOptions.proxyOnly && prepareVpnPermission() != null) return SingBoxStartResult.PERMISSION_REQUIRED
 
         val configFile = try {
             File.createTempFile("singbox-session-", ".json", context.cacheDir)
-        } catch (_: IOException) {
+        } catch (failure: IOException) {
+            appendLog(
+                severity = SingBoxLogEntry.Severity.ERROR,
+                message = "Could not create a temporary core configuration (${failure.javaClass.simpleName})",
+            )
             return SingBoxStartResult.FAILED
         }
         val current = Session(configFile = configFile)
@@ -321,8 +335,11 @@ class SingBox private constructor(private val context: Context) {
             appendLog(severity = SingBoxLogEntry.Severity.ERROR, message = "Could not write the core configuration")
             complete(current = current, phase = SingBoxState.FAILED)
             SingBoxStartResult.FAILED
-        } catch (_: RuntimeException) {
-            appendLog(severity = SingBoxLogEntry.Severity.ERROR, message = "Android rejected the VPN service start")
+        } catch (failure: RuntimeException) {
+            appendLog(
+                severity = SingBoxLogEntry.Severity.ERROR,
+                message = "Android rejected the VPN service start (${failure.javaClass.simpleName})",
+            )
             complete(current = current, phase = SingBoxState.FAILED)
             SingBoxStartResult.FAILED
         }
@@ -463,7 +480,10 @@ class SingBox private constructor(private val context: Context) {
         val deadline = Runnable {
             synchronized(this@SingBox) {
                 if (session === this) {
-                    appendLog(severity = SingBoxLogEntry.Severity.ERROR, message = "VPN service did not respond in time")
+                    appendLog(
+                        severity = SingBoxLogEntry.Severity.ERROR,
+                        message = "VPN service did not respond in time (state: ${state.value})",
+                    )
                     commands?.let { sendStop(current = this, commands = it) }
                     context.stopService(serviceIntent())
                     complete(current = this, phase = SingBoxState.FAILED)

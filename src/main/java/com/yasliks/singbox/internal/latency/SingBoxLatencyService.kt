@@ -1,5 +1,6 @@
 package com.yasliks.singbox.internal.latency
 
+import android.util.Log
 import android.app.Service
 import android.content.Intent
 import android.os.Bundle
@@ -63,7 +64,8 @@ class SingBoxLatencyService : Service() {
                 }
             } catch (cancelled: CancellationException) {
                 throw cancelled
-            } catch (_: Exception) {
+            } catch (failure: Exception) {
+                Log.w("SingBoxLatency", "Could not complete the latency batch (${failure.javaClass.simpleName})")
                 // The client reports any unfinished profiles as failed.
             } finally {
                 receiver.post(code = LatencyContract.DONE)
