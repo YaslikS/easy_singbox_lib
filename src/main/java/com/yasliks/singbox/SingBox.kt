@@ -300,6 +300,7 @@ class SingBox private constructor(private val context: Context) {
             context.startForegroundService(serviceIntent().apply {
                 putExtra(VpnServiceContract.CONFIG, configFile.name)
                 putExtra(VpnServiceContract.PROXY_ONLY, proxyOptions.proxyOnly)
+                putStringArrayListExtra(VpnServiceContract.EXCLUDED_ROUTES, ArrayList(tunOptions.excludedRoutes))
                 putExtra(VpnServiceContract.NOTIFICATION_TITLE, notificationTitle)
                 putExtra(VpnServiceContract.TRACK_SELECTION, trackSelection)
                 if (trackSelection && fallbackNotificationTitles.isNotEmpty()) {

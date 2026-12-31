@@ -13,6 +13,7 @@ internal object SingBoxProxyInbounds {
                 port = port,
                 authenticate = options.requireLocalPassword,
                 options = options,
+                type = if (options.localHttpPort == null) "mixed" else "socks",
             ))
         }
         options.lanPort?.let { port ->
@@ -21,6 +22,25 @@ internal object SingBoxProxyInbounds {
                 port = port,
                 authenticate = true,
                 options = options,
+                type = if (options.lanHttpPort == null) "mixed" else "socks",
+            ))
+        }
+        options.localHttpPort?.let { port ->
+            put(listener(
+                address = "127.0.0.1",
+                port = port,
+                authenticate = options.requireLocalPassword,
+                options = options,
+                type = "http",
+            ))
+        }
+        options.lanHttpPort?.let { port ->
+            put(listener(
+                address = "0.0.0.0",
+                port = port,
+                authenticate = true,
+                options = options,
+                type = "http",
             ))
         }
     }
@@ -30,8 +50,9 @@ internal object SingBoxProxyInbounds {
         port: Int,
         authenticate: Boolean,
         options: SingBoxProxyOptions,
+        type: String,
     ): JSONObject = JSONObject()
-        .put("type", "mixed")
+        .put("type", type)
         .put("listen", address)
         .put("listen_port", port)
         .apply {

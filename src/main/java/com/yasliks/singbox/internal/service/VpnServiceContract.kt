@@ -7,6 +7,7 @@ internal object VpnServiceContract {
     const val OPENED_FROM_NOTIFICATION = "com.yasliks.singbox.OPENED_FROM_VPN_NOTIFICATION"
     const val CONFIG = "configFile"
     const val PROXY_ONLY = "proxyOnly"
+    const val EXCLUDED_ROUTES = "excludedRoutes"
     const val NOTIFICATION_TITLE = "notificationTitle"
     const val FALLBACK_TITLES = "fallbackTitles"
     const val TRACK_SELECTION = "trackSelection"

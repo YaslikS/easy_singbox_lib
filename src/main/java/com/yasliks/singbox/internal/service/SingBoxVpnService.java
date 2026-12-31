@@ -134,6 +134,7 @@ public final class SingBoxVpnService extends VpnService {
             networkMonitor = new AndroidNetworkMonitor(getSystemService(ConnectivityManager.class), main);
             var localDns = new AndroidLocalDns(networkMonitor::underlay);
             var packages = intent.getStringArrayListExtra(PACKAGES);
+            var excludedRoutes = intent.getStringArrayListExtra(EXCLUDED_ROUTES);
             boolean bypass = intent.getBooleanExtra(BYPASS, false);
             var handler = (CommandServerHandler) Proxy.newProxyInstance(getClassLoader(),
                 new Class<?>[] {CommandServerHandler.class}, (proxy, method, args) -> null);
@@ -141,7 +142,7 @@ public final class SingBoxVpnService extends VpnService {
                 new Class<?>[] {PlatformInterface.class}, (proxy, method, args) -> switch (method.getName()) {
                     case "openTun" -> {
                         if (proxyOnly) throw new IllegalStateException("TUN is disabled in proxy-only mode");
-                        yield openTun((TunOptions) args[0], packages, bypass);
+                        yield openTun((TunOptions) args[0], packages, bypass, excludedRoutes);
                     }
                     case "autoDetectInterfaceControl" -> {
                         if (!protect((int) args[0])) throw new IllegalStateException("Could not protect outbound socket");
@@ -230,7 +231,8 @@ public final class SingBoxVpnService extends VpnService {
         receiver.send(TRAFFIC, data);
     }
 
-    private int openTun(TunOptions options, ArrayList<String> packages, boolean bypass) throws Exception {
+    private int openTun(TunOptions options, ArrayList<String> packages, boolean bypass,
+                        ArrayList<String> excludedRoutes) throws Exception {
         if (closing) throw new IllegalStateException("VPN start was cancelled");
         Builder builder = new Builder().setSession(getString(R.string.singbox_notification_title))
             .setMtu(options.getMTU());
@@ -249,6 +251,16 @@ public final class SingBoxVpnService extends VpnService {
             } else {
                 addTunRoutes(builder, options.getInet4RouteRange(), null);
                 addTunRoutes(builder, options.getInet6RouteRange(), null);
+            }
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && excludedRoutes != null) {
+                for (String route : excludedRoutes) {
+                    String[] parts = route.split("/", -1);
+                    if (parts.length != 2) throw new IllegalArgumentException("Expected a CIDR prefix");
+                    var address = InetAddresses.parseNumericAddress(parts[0]);
+                    if (address.getAddress().length == 4 ? ipv4 : ipv6) {
+                        builder.excludeRoute(new IpPrefix(address, Integer.parseInt(parts[1])));
+                    }
+                }
             }
             if (!"disabled".equals(options.getDNSMode().getValue())) {
                 var dnsServers = options.getDNSServerAddress();

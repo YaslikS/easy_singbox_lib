@@ -1,17 +1,21 @@
 package com.yasliks.singbox.model
 
-/** HTTP and SOCKS5 share each configured listener. A null port disables that listener. */
-data class SingBoxProxyOptions(
+/** A separate HTTP port makes the corresponding primary listener SOCKS5-only. */
+data class SingBoxProxyOptions @JvmOverloads constructor(
     val proxyOnly: Boolean = false,
     val localPort: Int? = null,
     val lanPort: Int? = null,
     val requireLocalPassword: Boolean = false,
     val username: String = "",
     val password: String = "",
+    val localHttpPort: Int? = null,
+    val lanHttpPort: Int? = null,
 ) {
     init {
-        require(localPort == null || localPort in 1..65535)
-        require(lanPort == null || lanPort in 1..65535 && lanPort != localPort)
+        val ports = listOfNotNull(localPort, lanPort, localHttpPort, lanHttpPort)
+        require(ports.all { it in 1..65535 } && ports.distinct().size == ports.size)
+        require(localHttpPort == null || localPort != null)
+        require(lanHttpPort == null || lanPort != null)
         require(lanPort == null && !requireLocalPassword || username.isNotBlank() && password.isNotBlank())
     }
 }
